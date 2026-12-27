@@ -59,6 +59,12 @@ never on argv. Without a key, `addr:` stops are rejected (exit 2). In
 `--dry-run` Google is **not** contacted; the output reports which stops would
 need resolution. Address text is not echoed in output.
 
+Any Places API failure exits 9 (address resolution). Redirects are not
+followed, so the Places key is never sent to another host; a 3xx response is
+an error. HTTP 429 from the Places API (Places rate or quota limit) fails
+immediately with exit 9, without retry - exit 5 is reserved for the
+vehicle/Fleet API rate limit.
+
 ### Token, VIN and key input
 
 The tool never logs in, never refreshes tokens, and never stores the token.
@@ -97,7 +103,7 @@ The access token is passed to `TeslaFleetApi` as a bare string and used as-is.
 | 2 | usage / input validation error |
 | 3 | authentication/authorization error (401/403, key not accepted by vehicle) |
 | 4 | quota / payment required (402) - never retried |
-| 5 | rate limited (429) - never retried |
+| 5 | Fleet API rate limited (429) - never retried |
 | 6 | vehicle rejected command (`result: false`, or a signed-command fault) |
 | 7 | vehicle unavailable (offline/asleep/timeout/5xx after retries) |
 | 8 | configuration or key file error |

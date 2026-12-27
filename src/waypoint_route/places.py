@@ -28,7 +28,15 @@ async def resolve_address(
     body = {"textQuery": text, "pageSize": 1}
     try:
         async with asyncio.timeout(settings.places_timeout_s):
-            async with session.post(SEARCH_TEXT_URL, json=body, headers=headers) as resp:
+            # allow_redirects=False: never forward the X-Goog-Api-Key header to
+            # another host. A 3xx is treated like any other non-200 response.
+            async with session.post(
+                SEARCH_TEXT_URL, json=body, headers=headers, allow_redirects=False
+            ) as resp:
+                if resp.status == 429:
+                    # Places API quota, not the vehicle/Fleet API quota (exit 5).
+                    # Fail immediately; no retry.
+                    raise _fail(f"stop {position}: Places API rate or quota limit reached (HTTP 429)")
                 if resp.status != 200:
                     raise _fail(f"stop {position}: Places API returned HTTP {resp.status}")
                 data = await resp.json(content_type=None)

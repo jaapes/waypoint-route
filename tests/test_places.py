@@ -28,9 +28,11 @@ class FakeSession:
     def __init__(self, responses):
         self.responses = list(responses)
         self.requests = []
+        self.kwargs = []
 
-    def post(self, url, json=None, headers=None):
+    def post(self, url, json=None, headers=None, **kwargs):
         self.requests.append((url, json, headers))
+        self.kwargs.append(kwargs)
         return FakeResp(*self.responses.pop(0))
 
 
@@ -63,6 +65,40 @@ def test_resolution_failures_exit_9(resp):
         asyncio.run(places.resolve_stops(FakeSession([resp]), FAKE_PLACES_KEY, stops, Settings()))
     assert e.value.exit_code == ExitCode.ADDRESS_RESOLUTION
     assert FAKE_PLACES_KEY not in e.value.message
+
+
+def test_post_disables_redirects():
+    stops = parse_stops(["addr:1 Fake Street"], Settings())
+    session = FakeSession([(200, {"places": [{"id": "FAKE_RESOLVED_A"}]})])
+    asyncio.run(places.resolve_stops(session, FAKE_PLACES_KEY, stops, Settings()))
+    assert session.kwargs == [{"allow_redirects": False}]
+    assert session.requests[0][2]["X-Goog-FieldMask"] == "places.id"
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_redirect_response_fails_exit_9(status):
+    stops = parse_stops(["addr:1 Fake Street"], Settings())
+    session = FakeSession([(status, {})])
+    with pytest.raises(WaypointRouteError) as e:
+        asyncio.run(places.resolve_stops(session, FAKE_PLACES_KEY, stops, Settings()))
+    assert e.value.exit_code == ExitCode.ADDRESS_RESOLUTION
+    assert f"HTTP {status}" in e.value.message
+    assert FAKE_PLACES_KEY not in e.value.message
+    assert len(session.requests) == 1
+
+
+def test_places_429_fails_immediately_exit_9():
+    stops = parse_stops(["addr:1 Fake Street"], Settings())
+    # A second response is queued so a retry would succeed if one happened.
+    session = FakeSession([(429, {"error": "x"}), (200, {"places": [{"id": "FAKE_RESOLVED_A"}]})])
+    with pytest.raises(WaypointRouteError) as e:
+        asyncio.run(places.resolve_stops(session, FAKE_PLACES_KEY, stops, Settings()))
+    assert e.value.exit_code == ExitCode.ADDRESS_RESOLUTION
+    assert e.value.exit_code != ExitCode.RATE_LIMITED
+    assert "Places API rate or quota limit" in e.value.message
+    assert "stop 1" in e.value.message
+    assert FAKE_PLACES_KEY not in e.value.message
+    assert len(session.requests) == 1
 
 
 def test_cli_resolves_before_sending(run_cli, key_file, token_file, places_key_file, monkeypatch):
